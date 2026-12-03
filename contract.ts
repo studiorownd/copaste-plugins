@@ -1,8 +1,9 @@
-export type PluginKind = 'calculator' | 'links' | 'tcp-listeners';
-export type PluginApiVersion = 1 | 2;
+export type PluginKind = 'calculator' | 'emoji' | 'links' | 'tcp-listeners';
+/** 2: TCP listeners with the signed native helper. 3: emoji, which hosts before it cannot read. */
+export type PluginApiVersion = 1 | 2 | 3;
 export type NativePluginComponent = { capability: 'tcp-snapshot-v1'; sha256: string };
 
-const logoSymbols = ['calculator', 'plugs', 'book', 'code', 'globe', 'link', 'terminal'] as const;
+const logoSymbols = ['calculator', 'plugs', 'book', 'code', 'globe', 'link', 'terminal', 'smiley'] as const;
 export type PluginLogo = { background: { end: string; start: string }; symbol: (typeof logoSymbols)[number] };
 export type PluginActivation = { example: string; mode: 'inline' } | { mode: 'command' };
 
@@ -25,7 +26,7 @@ export type PluginMetadata = {
 export type PluginLink = { title: string; url: string };
 
 export type PluginPackage = (
-  { kind: 'calculator' } | { kind: 'links'; links: PluginLink[] } | { kind: 'tcp-listeners' }
+  { kind: 'calculator' } | { kind: 'emoji' } | { kind: 'links'; links: PluginLink[] } | { kind: 'tcp-listeners' }
 ) & { script?: string } & PluginMetadata;
 
 export type CatalogEntry = { assetRelease?: string; sha256: string } & PluginMetadata;
@@ -100,13 +101,15 @@ export function pluginMetadata(value: unknown): PluginMetadata {
   const version = Object.hasOwn(object, 'version') ? text(object.version, 20) : undefined;
   const native = Object.hasOwn(object, 'native') ? parseNativeComponent(object.native) : undefined;
   if (
-    (apiVersion !== 1 && apiVersion !== 2) ||
-    (apiVersion === 1 && native !== undefined) ||
+    (apiVersion !== 1 && apiVersion !== 2 && apiVersion !== 3) ||
+    (apiVersion === 1 && (native !== undefined || kind === 'emoji')) ||
     (apiVersion === 2 && (!native || kind !== 'tcp-listeners' || version !== undefined || bundled !== undefined)) ||
+    (apiVersion === 3 &&
+      (native !== undefined || kind !== 'emoji' || version !== undefined || bundled !== undefined)) ||
     !pluginIdPattern.test(id) ||
     !pluginIdPattern.test(command) ||
     (version !== undefined && !versionPattern.test(version)) ||
-    (kind !== 'calculator' && kind !== 'tcp-listeners' && kind !== 'links') ||
+    (kind !== 'calculator' && kind !== 'emoji' && kind !== 'tcp-listeners' && kind !== 'links') ||
     (Object.hasOwn(object, 'bundled') && typeof bundled !== 'boolean') ||
     (Object.hasOwn(object, 'defaultEnabled') && typeof defaultEnabled !== 'boolean')
   ) {
@@ -138,9 +141,9 @@ export function parsePluginPackage(value: unknown): PluginPackage {
   if (program.script) fields.push('script');
   if (metadata.kind !== 'links') {
     if (Object.keys(object).some(key => !fields.includes(key))) throw new Error('Unknown plugin field.');
-    return metadata.kind === 'calculator'
-      ? { ...metadata, ...program, kind: 'calculator' }
-      : { ...metadata, ...program, kind: 'tcp-listeners' };
+    if (metadata.kind === 'calculator') return { ...metadata, ...program, kind: 'calculator' };
+    if (metadata.kind === 'emoji') return { ...metadata, ...program, kind: 'emoji' };
+    return { ...metadata, ...program, kind: 'tcp-listeners' };
   }
   if (
     Object.keys(object).some(key => key !== 'links' && !fields.includes(key)) ||
@@ -173,8 +176,8 @@ function parseCatalogEntries(object: Record<string, unknown>, apiVersion: Plugin
     if (typeof entry.apiVersion === 'number' && Number.isSafeInteger(entry.apiVersion) && entry.apiVersion > apiVersion)
       continue;
     const metadata = pluginMetadata(entry);
-    // API 2 hosts use the downloaded process helper and cannot load the legacy TCP package.
-    if (apiVersion === 2 && metadata.kind === 'tcp-listeners' && metadata.apiVersion === 1) continue;
+    // API 2+ hosts use the downloaded process helper and cannot load the legacy TCP package.
+    if (apiVersion >= 2 && metadata.kind === 'tcp-listeners' && metadata.apiVersion === 1) continue;
     const assetRelease = Object.hasOwn(entry, 'assetRelease') ? text(entry.assetRelease, 56) : undefined;
     if (
       assetRelease &&
@@ -197,12 +200,21 @@ export function parseCatalog(value: unknown, apiVersion: PluginApiVersion = 1): 
   return parseCatalogEntries(record(value), apiVersion);
 }
 
-export function parseReleaseCatalog(value: unknown): { entries: CatalogEntry[]; release: string } {
+/**
+ * `catalog-v2.json` (API 2) or `catalog-v3.json` (API 3, which adds emoji). A release stream lists
+ * only what its hosts can install: one entry they cannot read rejects the whole catalog.
+ */
+export function parseReleaseCatalog(value: unknown): {
+  apiVersion: 2 | 3;
+  entries: CatalogEntry[];
+  release: string;
+} {
   const catalog = record(value);
+  const apiVersion = catalog.apiVersion === 3 ? 3 : 2;
   const release = text(catalog.release, 48);
   if (!pluginReleaseTagPattern.test(release)) throw new Error('Invalid plugin catalog release.');
-  const entries = parseCatalogEntries(catalog, 2, release);
+  const entries = parseCatalogEntries(catalog, apiVersion, release);
   if ((catalog.plugins as unknown[]).length !== entries.length)
     throw new Error('Incompatible entry in plugin release.');
-  return { entries, release };
+  return { apiVersion, entries, release };
 }

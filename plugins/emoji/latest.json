@@ -1,0 +1,21 @@
+{
+  "apiVersion": 3,
+  "id": "emoji",
+  "kind": "emoji",
+  "command": "emoji",
+  "title": "Emoji",
+  "description": "Search emoji by name or keyword and paste them into any app",
+  "activation": {
+    "mode": "command"
+  },
+  "logo": {
+    "background": {
+      "start": "#ffd25a",
+      "end": "#f08a24"
+    },
+    "symbol": "smiley"
+  },
+  "placeholder": "Search emoji by name or keyword",
+  "defaultEnabled": false,
+  "script": "/**\n * Emoji search in Search Applications (as in Raycast): type `emoji`, press Return, then a name or a\n * keyword. Copaste supplies its own emoji list as { id, emoji, name, keywords } and the IDs used most\n * recently, newest first. With nothing typed, recent emoji come first and the rest follow in\n * Unicode's order. Otherwise every typed word has to start a word of the name or keywords. The name\n * itself comes first, then a name that starts with what was typed, then whole words, then the start\n * of a word; among equal matches a recent one comes first, then Unicode's order. Case and accents\n * are ignored, a `:shortcode:` works without its colons, and an emoji itself finds its own entry.\n */\n\nconst LIMIT = 100;\nconst LETTERS = { ß: 'ss', æ: 'ae', ð: 'd', ø: 'o', þ: 'th', đ: 'd', ı: 'i', ł: 'l', œ: 'oe' };\n\nfunction fold(text) {\n  return text\n    .normalize('NFKD')\n    .replace(/\\p{Diacritic}/gu, '')\n    .toLowerCase()\n    .replace(/[æðđıłøœßþ]/g, letter => LETTERS[letter])\n    .replace(/[’']/g, '');\n}\n\nconst words = text =>\n  fold(text)\n    .split(/[^\\p{L}\\p{N}+]+/u)\n    .filter(Boolean);\n\n/** Lower is better; null when a typed word starts no word of the emoji. */\nfunction rank(candidate, phrase, typed) {\n  const name = fold(candidate.name);\n  if (name === phrase) return 0;\n  const nameWords = words(candidate.name);\n  const allWords = nameWords.concat(words(candidate.keywords));\n  if (!typed.every(word => allWords.some(other => other.startsWith(word)))) return null;\n  if (name.startsWith(phrase)) return 1;\n  if (typed.every(word => allWords.includes(word))) return 2;\n  if (typed.every(word => nameWords.some(other => other.startsWith(word)))) return 3;\n  return 4;\n}\n\nglobalThis.copastePlugin = {\n  query(query, emoji, recent) {\n    const recency = new Map(recent.map((id, index) => [id, index]));\n    const raw = query.trim();\n    if (!raw) {\n      const recentFirst = recent.filter(id => emoji.some(candidate => candidate.id === id));\n      const rest = emoji.filter(candidate => !recency.has(candidate.id)).map(candidate => candidate.id);\n      return recentFirst.concat(rest).slice(0, LIMIT);\n    }\n    const itself = emoji.find(candidate => candidate.emoji === raw || candidate.emoji.replace(/️/g, '') === raw);\n    if (itself) return [itself.id];\n\n    const phrase = fold(raw.replace(/^:+|:+$/g, ''))\n      .replace(/[_\\s]+/g, ' ')\n      .trim();\n    const typed = words(phrase);\n    if (!typed.length) return [];\n    const order = (id, index) => [recency.get(id) ?? Infinity, index];\n    return emoji\n      .flatMap((candidate, index) => {\n        const score = rank(candidate, phrase, typed);\n        return score === null ? [] : [{ id: candidate.id, key: [score, ...order(candidate.id, index)] }];\n      })\n      .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2])\n      .slice(0, LIMIT)\n      .map(match => match.id);\n  },\n};"
+}
