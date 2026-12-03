@@ -1,0 +1,20 @@
+{
+  "apiVersion": 3,
+  "id": "emoji",
+  "kind": "emoji",
+  "command": "emoji",
+  "title": "Emoji",
+  "description": "Search emoji by name or keyword and paste them into any app",
+  "activation": {
+    "mode": "command"
+  },
+  "logo": {
+    "background": {
+      "start": "#ffd25a",
+      "end": "#f08a24"
+    },
+    "symbol": "smiley"
+  },
+  "placeholder": "Search emoji by name or keyword",
+  "defaultEnabled": false
+}

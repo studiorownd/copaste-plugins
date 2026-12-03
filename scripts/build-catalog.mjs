@@ -110,8 +110,9 @@ async function readPlugin(id, entries) {
     logo,
     version,
   } = parsePluginPackage({ ...source, script });
+  // Emoji needs API 3 (catalog-v3.json); every other package is declared as API 1.
   if (
-    apiVersion !== 1 ||
+    apiVersion !== (source.kind === 'emoji' ? 3 : 1) ||
     pluginId !== id ||
     version ||
     bundled !== undefined ||
@@ -163,11 +164,16 @@ if (release) {
     await outputFile(`plugin-${source.id}.json`, destination, output, maxPackageBytes);
     entries.push({ ...metadataFor(plugin, output), ...(assetRelease ? { assetRelease } : {}) });
   }
-  const catalog = { apiVersion: 2, plugins: entries, release: release.tag };
-  if (parseReleaseCatalog(catalog).entries.length !== entries.length) {
-    throw new Error('Incompatible entry in catalog-v2.json.');
+  // Each stream lists only the packages its hosts can read; Copaste 2.0.8 and earlier read v2.
+  for (const apiVersion of [2, 3]) {
+    const plugins = entries.filter(entry => entry.apiVersion <= apiVersion);
+    const catalog = { apiVersion, plugins, release: release.tag };
+    if (parseReleaseCatalog(catalog).entries.length !== plugins.length) {
+      throw new Error(`Incompatible entry in catalog-v${apiVersion}.json.`);
+    }
+    const output = `${JSON.stringify(catalog, null, 2)}\n`;
+    await outputFile(`catalog-v${apiVersion}.json`, release.directory, output, maxCatalogBytes);
   }
-  await outputFile('catalog-v2.json', release.directory, `${JSON.stringify(catalog, null, 2)}\n`, maxCatalogBytes);
   console.log(`Prepared ${entries.length} plugin packages for ${release.tag}.`);
 } else {
   const latest = [];
@@ -177,7 +183,8 @@ if (release) {
     latest.push(metadataFor(source, output));
   }
   for (const [file, plugins] of [
-    ['catalog-latest.json', latest],
+    // The legacy stream serves API 1 hosts only.
+    ['catalog-latest.json', latest.filter(entry => entry.apiVersion === 1)],
     ['catalog.json', legacy],
   ]) {
     const catalog = { apiVersion: 1, plugins };
